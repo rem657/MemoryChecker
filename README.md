@@ -3,19 +3,30 @@
 Finds the real capacity of a USB drive or memory card in minutes instead of days, by writing and
 re-reading a few thousand random blocks instead of all of them.
 
-**It erases the drive.** Windows only for now; needs a terminal opened as administrator.
+**It erases the drive.** Windows only for now.
 
 ```powershell
 cargo build --release
+.\target\release\memorychecker-gui.exe
+```
+
+Pick a drive, choose the number of iterations (random blocks to test), and confirm. Windows asks for
+administrator rights when the window opens. More iterations take longer and narrow the result; the
+window shows how much each choice writes and proves. You can also have it pause for you to unplug
+the drive halfway, to prove the data survives without power.
+
+The same test from a terminal opened as administrator:
+
+```powershell
 .\target\release\memorychecker.exe              # list drives
 .\target\release\memorychecker.exe 5            # test disk 5
 .\target\release\memorychecker.exe 5 10000      # 10000 iterations instead of 2000
-.\target\release\memorychecker.exe 5 --replug   # also prove the data survives without power
+.\target\release\memorychecker.exe 5 --replug   # pause to unplug the drive halfway
 ```
 
-It shows what is on the drive and asks you to type `ERASE 5` before writing. It refuses the drive
-Windows runs from, all internal drives, and drives with files open. The partitions
-are removed, so the drive has no letter afterwards: create a new one in Disk Management.
+Both show what is on the drive and ask before erasing it. They refuse the drive Windows runs from,
+all internal drives, and drives with files open. The partitions are removed, so the drive has no
+letter afterwards: create a new one in Disk Management.
 
 ## How it works
 
@@ -34,9 +45,8 @@ All writes finish before the first read, and every run uses new random data.
 
 ## Limits
 
-- A fake with a cache much larger than 256 MiB can look bigger than it is. `--replug` rules out
-  memory that needs power: the tool waits for you to unplug the drive and plug it back in between
-  writing and checking.
+- A fake with a cache much larger than 256 MiB can look bigger than it is. Pausing to unplug
+  the drive rules out memory that needs power.
 - A genuine result means at least 99.8% of the capacity is real (95% confidence, 2000 iterations). It
   is not a health check: a few bad spots can be missed.
 - A drive that wraps at a size that is not a whole number of MiB, and is more than about half of
