@@ -6,6 +6,7 @@ use std::io::{self, ErrorKind};
 use std::mem::offset_of;
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows_sys::Win32::Storage::FileSystem::{
@@ -26,6 +27,7 @@ const MAX_PARTITIONS: u32 = 128;
 pub struct Info {
     pub number: u32,
     pub model: String,
+    pub serial: String,
     pub size: u64,
     /// USB, SD or MMC.
     pub external: bool,
@@ -77,10 +79,12 @@ fn info(file: &File, number: u32) -> io::Result<Info> {
     };
     let vendor = text(offset_of!(STORAGE_DEVICE_DESCRIPTOR, VendorIdOffset));
     let product = text(offset_of!(STORAGE_DEVICE_DESCRIPTOR, ProductIdOffset));
+    let serial = text(offset_of!(STORAGE_DEVICE_DESCRIPTOR, SerialNumberOffset));
     let bus = field(offset_of!(STORAGE_DEVICE_DESCRIPTOR, BusType)) as i32;
     Ok(Info {
         number,
         model: format!("{vendor} {product}").trim().to_string(),
+        serial,
         size: size(file)?,
         external: [BusTypeUsb, BusTypeSd, BusTypeMmc].contains(&bus),
     })
@@ -89,6 +93,21 @@ fn info(file: &File, number: u32) -> io::Result<Info> {
 /// Every drive that has media in it. Needs no administrator rights.
 pub fn list() -> Vec<Info> {
     (0..64).filter_map(|n| info(&open(&format!(r"\\.\PhysicalDrive{n}"), 0, 0).ok()?, n).ok()).collect()
+}
+
+/// Waits until the drive is unplugged and plugged back in. Its disk number may have changed.
+pub fn wait_for_replug(drive: &Info) -> io::Result<RawDisk> {
+    let find = || list().into_iter().find(|d| d.model == drive.model && d.serial == drive.serial && d.size == drive.size);
+    let pause = || std::thread::sleep(Duration::from_millis(200));
+    while find().is_some() {
+        pause();
+    }
+    loop {
+        if let Some(back) = find() {
+            return RawDisk::open(back.number);
+        }
+        pause();
+    }
 }
 
 fn is_system_disk(number: u32) -> io::Result<bool> {

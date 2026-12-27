@@ -79,7 +79,8 @@ pub fn aligned(memory: &mut Vec<u8>, len: usize) -> &mut [u8] {
 }
 
 /// Slots to write, in order; the first `scored` of them are read back.
-struct Plan {
+pub struct Plan {
+    size: u64,
     writes: Vec<u64>,
     scored: usize,
     samples: Vec<u64>,
@@ -92,7 +93,8 @@ fn alias_net(slots: u64) -> impl Iterator<Item = u64> {
     (0..stride.min(slots)).chain((1..slots.div_ceil(stride)).map(move |i| i * stride))
 }
 
-fn plan(slots: u64, params: &Params, mut random: impl FnMut(u64) -> u64) -> Plan {
+fn plan(size: u64, params: &Params, mut random: impl FnMut(u64) -> u64) -> Plan {
+    let slots = size / SLOT;
     // One random slot from each of n equal strata: never less accurate than fully random picks.
     let n = params.samples.min(slots);
     let edge = |i: u64| (i as u128 * slots as u128 / n as u128) as u64;
@@ -111,7 +113,7 @@ fn plan(slots: u64, params: &Params, mut random: impl FnMut(u64) -> u64) -> Plan
             writes.push(slot);
         }
     }
-    Plan { writes, scored, samples }
+    Plan { size, writes, scored, samples }
 }
 
 /// 95% Wilson score interval for a proportion.
@@ -139,20 +141,19 @@ fn check_alive(disk: &impl Disk, size: u64, result: io::Result<()>) -> io::Resul
     }
 }
 
-/// Runs the test. Overwrites data all over `disk`.
-pub fn run(
+/// Writes the test blocks. Overwrites data all over `disk`.
+pub fn write(
     disk: &mut impl Disk,
     params: &Params,
     seed: u64,
-    mut progress: impl FnMut(&str, usize, usize),
-) -> io::Result<Report> {
+    mut progress: impl FnMut(usize, usize),
+) -> io::Result<Plan> {
     let size = disk.size()?;
-    let slots = size / SLOT;
-    if slots == 0 || params.samples == 0 {
+    if size < SLOT || params.samples == 0 {
         return Err(io::Error::other("need a drive of at least 1 MiB and at least 1 sample"));
     }
     let mut state = seed;
-    let plan = plan(slots, params, |n| {
+    let plan = plan(size, params, |n| {
         state = mix(state);
         state % n
     });
@@ -161,16 +162,29 @@ pub fn run(
     let buf = aligned(&mut memory, params.block);
 
     for (i, slot) in plan.writes.iter().enumerate() {
-        progress("Writing", i, plan.writes.len());
+        progress(i, plan.writes.len());
         fill(buf, seed, slot * SLOT);
         let result = disk.write_at(buf, slot * SLOT);
-        check_alive(disk, size, result)?; // a failed write shows up as a bad block below
+        check_alive(disk, size, result)?; // a failed write shows up as a bad block in check()
     }
+    Ok(plan)
+}
 
+/// Reads the scored blocks back and works out the real size.
+pub fn check(
+    disk: &mut impl Disk,
+    params: &Params,
+    seed: u64,
+    plan: &Plan,
+    mut progress: impl FnMut(usize, usize),
+) -> io::Result<Report> {
+    let size = plan.size;
+    let mut memory = Vec::new();
+    let buf = aligned(&mut memory, params.block);
     let mut good = HashMap::new();
     let mut period = 0; // greatest common divisor of all alias distances, in sectors
     for (i, &slot) in plan.writes[..plan.scored].iter().enumerate() {
-        progress("Checking", i, plan.scored);
+        progress(i, plan.scored);
         let result = disk.read_at(buf, slot * SLOT);
         let mut ok = check_alive(disk, size, result)?;
         if ok {
@@ -197,7 +211,7 @@ pub fn run(
         genuine: first_bad.is_none(),
         edge: first_bad.map(|bad| (last_good.unwrap_or(0), bad)).filter(|(g, b)| !aliased && g <= b),
         aliased,
-        wrap: (aliased && explains(&plan, &good, period, params.block)).then_some(period * SECTOR),
+        wrap: (aliased && explains(plan, &good, period, params.block)).then_some(period * SECTOR),
     })
 }
 
@@ -305,7 +319,9 @@ mod tests {
 
     fn test(real: u64, fake: Fake, seed: u64) -> io::Result<Report> {
         let params = Params { block: 4096, ..Params::default() };
-        run(&mut Sim::new(real, fake), &params, seed, |_, _, _| {})
+        let mut disk = Sim::new(real, fake);
+        let plan = write(&mut disk, &params, seed, |_, _| {})?;
+        check(&mut disk, &params, seed, &plan, |_, _| {})
     }
 
     #[test]
