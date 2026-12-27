@@ -8,7 +8,10 @@ use std::time::Instant;
 
 const USAGE: &str = "\
 Usage: memorychecker                     list drives
-       memorychecker <disk> [samples]    test a drive (ERASES it; default 2000 samples)
+       memorychecker <disk> [samples] [--replug]
+                                         test a drive (ERASES it; default 2000 samples)
+--replug: before checking, wait for you to unplug the drive and plug it back in, which also
+          proves that the data survives without power
 Exit code: 0 genuine, 1 fake or failing, 2 could not test";
 
 fn gb(bytes: u64) -> String {
@@ -33,9 +36,20 @@ fn verdict(r: &probe::Report, size: u64) -> String {
     }
 }
 
+fn progress(stage: &str) -> impl FnMut(usize, usize) {
+    let mut shown = None;
+    move |done, total| {
+        let percent = done * 100 / total;
+        if shown != Some(percent) {
+            eprint!("\r{stage}: {percent}%   ");
+            shown = Some(percent);
+        }
+    }
+}
+
 /// Ok(true) unless a tested drive turned out fake.
 fn cli() -> io::Result<bool> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (flags, args): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a == "--replug");
     let numbers: Option<Vec<u32>> = args.iter().map(|a| a.parse().ok()).collect();
     let (number, samples) = match numbers.as_deref() {
         Some([]) => {
@@ -74,15 +88,15 @@ fn cli() -> io::Result<bool> {
     disk.clear_partitions()?;
 
     let params = probe::Params { samples: samples.into(), ..Default::default() };
+    let seed = RandomState::new().hash_one(0);
     let started = Instant::now();
-    let mut shown = String::new();
-    let report = probe::run(&mut disk, &params, RandomState::new().hash_one(0), |stage, done, total| {
-        let line = format!("\r{stage}: {}%   ", done * 100 / total);
-        if line != shown {
-            eprint!("{line}");
-            shown = line;
-        }
-    })?;
+    let plan = probe::write(&mut disk, &params, seed, progress("Writing"))?;
+    if !flags.is_empty() {
+        drop(disk);
+        println!("\rUnplug the drive, wait 10 seconds, and plug it back in. Do not format it.");
+        disk = disk::wait_for_replug(&info)?;
+    }
+    let report = probe::check(&mut disk, &params, seed, &plan, progress("Checking"))?;
     eprint!("\r                    \r");
     println!("{}\nTook {:.0?}. Create a new partition in Disk Management before using the drive again.", verdict(&report, info.size), started.elapsed());
     Ok(report.genuine)

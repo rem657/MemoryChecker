@@ -10,6 +10,7 @@ cargo build --release
 .\target\release\memorychecker.exe              # list drives
 .\target\release\memorychecker.exe 5            # test disk 5
 .\target\release\memorychecker.exe 5 10000      # more samples, narrower range
+.\target\release\memorychecker.exe 5 --replug   # also prove the data survives without power
 ```
 
 It shows what is on the drive and asks you to type `ERASE 5` before writing. It refuses the drive
@@ -33,7 +34,9 @@ All writes finish before the first read, and every run uses new random data.
 
 ## Limits
 
-- A fake with a cache much larger than 256 MiB can look bigger than it is.
+- A fake with a cache much larger than 256 MiB can look bigger than it is. `--replug` rules out
+  memory that needs power: the tool waits for you to unplug the drive and plug it back in between
+  writing and checking.
 - A genuine result means at least 99.8% of the capacity is real (95% confidence, 2000 samples). It
   is not a health check: a few bad spots can be missed.
 - A drive that wraps at a size that is not a whole number of MiB, and is more than about half of
