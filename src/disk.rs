@@ -144,11 +144,18 @@ impl RawDisk {
             return Err(io::Error::other("refusing to test the drive Windows runs from"));
         }
         let path = format!(r"\\.\PhysicalDrive{number}");
-        if !info(&open(&path, 0, 0)?, number)?.external {
+        let probe = open(&path, 0, 0).map_err(|e| match e.kind() {
+            ErrorKind::NotFound => io::Error::other(format!("there is no disk {number}")),
+            _ => e,
+        })?;
+        if !info(&probe, number)?.external {
             return Err(io::Error::other("refusing to test an internal drive: only USB, SD and MMC drives are allowed"));
         }
         let flags = FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH;
-        let file = open(&path, GENERIC_READ | GENERIC_WRITE, flags)?;
+        let file = open(&path, GENERIC_READ | GENERIC_WRITE, flags).map_err(|e| match e.kind() {
+            ErrorKind::PermissionDenied => io::Error::other("this needs administrator rights"),
+            _ => e,
+        })?;
         Ok(RawDisk { file, number })
     }
 

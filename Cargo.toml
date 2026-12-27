@@ -4,6 +4,15 @@ version = "0.1.0"
 edition = "2024"
 description = "Finds the real capacity of a drive in minutes by writing and re-reading random blocks"
 repository = "https://github.com/rem657/MemoryChecker"
+default-run = "memorychecker"
+
+[[bin]]
+name = "memorychecker"
+path = "src/main.rs"
+
+[[bin]]
+name = "memorychecker-gui"
+test = false # its test program would ask for administrator rights
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
@@ -12,3 +21,6 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_IO",
     "Win32_System_Ioctl",
 ] }
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
