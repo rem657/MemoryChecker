@@ -1,0 +1,6 @@
+[package]
+name = "memorychecker"
+version = "0.1.0"
+edition = "2024"
+description = "Finds the real capacity of a drive in minutes by writing and re-reading random blocks"
+repository = "https://github.com/rem657/MemoryChecker"
