@@ -4,3 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "Finds the real capacity of a drive in minutes by writing and re-reading random blocks"
 repository = "https://github.com/rem657/MemoryChecker"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+] }
