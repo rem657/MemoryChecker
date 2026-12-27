@@ -14,11 +14,11 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     DISK_GEOMETRY_EX, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
-    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR,
-    STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
+    IOCTL_DISK_UPDATE_PROPERTIES, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
+    STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
 };
 
-use crate::probe::Disk;
+use crate::probe::{Disk, SLOT, aligned};
 
 const MAX_PARTITIONS: u32 = 128;
 
@@ -34,8 +34,6 @@ pub struct Info {
 pub struct RawDisk {
     file: File,
     number: u32,
-    /// Kept open because closing them releases the locks.
-    volumes: Vec<File>,
 }
 
 fn open(path: &str, access: u32, flags: u32) -> io::Result<File> {
@@ -132,15 +130,17 @@ impl RawDisk {
         }
         let flags = FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH;
         let file = open(&path, GENERIC_READ | GENERIC_WRITE, flags)?;
-        Ok(RawDisk { file, number, volumes: Vec::new() })
+        Ok(RawDisk { file, number })
     }
 
     pub fn info(&self) -> io::Result<Info> {
         info(&self.file, self.number)
     }
 
-    /// Takes the drive's volumes away from Windows, which otherwise blocks writes to them.
-    pub fn lock_volumes(&mut self) -> io::Result<()> {
+    /// Removes the partitions. Windows blocks writes to mounted volumes, and it would keep showing
+    /// partitions whose table the test overwrote: files saved there are lost on the next unplug.
+    pub fn clear_partitions(&mut self) -> io::Result<()> {
+        let mut volumes = Vec::new(); // closing them releases the locks
         for p in 1..=MAX_PARTITIONS {
             let path = format!(r"\\.\Harddisk{}Partition{p}", self.number);
             let volume = match open(&path, GENERIC_READ | GENERIC_WRITE, 0) {
@@ -157,9 +157,14 @@ impl RawDisk {
             if mounted {
                 dismounted?;
             }
-            self.volumes.push(volume);
+            volumes.push(volume);
         }
-        Ok(())
+        let mut memory = Vec::new();
+        let zeros = aligned(&mut memory, SLOT as usize);
+        self.write_at(zeros, 0)?;
+        // GPT keeps a copy of the table at the end. A fake may refuse this write, but has no copy to lose.
+        let _ = self.write_at(zeros, self.size()?.saturating_sub(SLOT));
+        ioctl(&self.file, IOCTL_DISK_UPDATE_PROPERTIES, &(), &mut ())
     }
 }
 

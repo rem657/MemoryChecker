@@ -71,6 +71,13 @@ fn origin(sector: &[u8], seed: u64) -> Option<u64> {
     (want == sector).then_some(lba)
 }
 
+/// A zeroed buffer inside `memory`. Unbuffered I/O needs it aligned to the drive's physical sector.
+pub fn aligned(memory: &mut Vec<u8>, len: usize) -> &mut [u8] {
+    *memory = vec![0; len + 4096];
+    let start = memory.as_ptr().align_offset(4096);
+    &mut memory[start..start + len]
+}
+
 /// Slots to write, in order; the first `scored` of them are read back.
 struct Plan {
     writes: Vec<u64>,
@@ -150,10 +157,8 @@ pub fn run(
         state % n
     });
 
-    // Unbuffered I/O needs memory aligned to the drive's physical sector.
-    let mut memory = vec![0u8; params.block + 4096];
-    let start = memory.as_ptr().align_offset(4096);
-    let buf = &mut memory[start..start + params.block];
+    let mut memory = Vec::new();
+    let buf = aligned(&mut memory, params.block);
 
     for (i, slot) in plan.writes.iter().enumerate() {
         progress("Writing", i, plan.writes.len());

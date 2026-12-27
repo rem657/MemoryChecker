@@ -13,8 +13,8 @@ cargo build --release
 ```
 
 It shows what is on the drive and asks you to type `ERASE 5` before writing. It refuses the drive
-Windows runs from, all internal drives, and drives with files open. The partition table is
-overwritten, so re-partition the drive in Disk Management afterwards (Windows also offers to format it).
+Windows runs from, all internal drives, and drives with files open. The partitions
+are removed, so the drive has no letter afterwards: create a new one in Disk Management.
 
 ## How it works
 

@@ -71,7 +71,7 @@ fn cli() -> io::Result<bool> {
     if disk.info()? != info {
         return Err(io::Error::other("the drive changed, nothing was written"));
     }
-    disk.lock_volumes()?;
+    disk.clear_partitions()?;
 
     let params = probe::Params { samples: samples.into(), ..Default::default() };
     let started = Instant::now();
@@ -84,7 +84,7 @@ fn cli() -> io::Result<bool> {
         }
     })?;
     eprint!("\r                    \r");
-    println!("{}\nTook {:.0?}. Re-partition the drive before using it again.", verdict(&report, info.size), started.elapsed());
+    println!("{}\nTook {:.0?}. Create a new partition in Disk Management before using the drive again.", verdict(&report, info.size), started.elapsed());
     Ok(report.genuine)
 }
 
