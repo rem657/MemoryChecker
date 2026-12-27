@@ -31,8 +31,8 @@ letter afterwards: create a new one in Disk Management.
 ## How it works
 
 1. **Random samples.** The drive is cut into as many equal parts as there are iterations (2000 by
-   default) and one random 256 KiB block is tested in each. If 3% of the blocks keep their data, about 3% of the capacity is real. The 95%
-   confidence range is a Wilson score interval.
+   default) and one random 256 KiB block is tested in each. If 3% of the blocks keep their data,
+   about 3% of the capacity is real. The 95% confidence range is a Wilson score interval.
 2. **Alias net.** Some fakes send every address past the real end back to the start. A random
    sample almost never hits the same spot twice, so sampling alone would call these genuine. An
    extra ~2√N blocks (about 3000 for 2 TB) are placed so that every possible distance, in whole
