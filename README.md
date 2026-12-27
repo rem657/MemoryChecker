@@ -9,7 +9,7 @@ re-reading a few thousand random blocks instead of all of them.
 cargo build --release
 .\target\release\memorychecker.exe              # list drives
 .\target\release\memorychecker.exe 5            # test disk 5
-.\target\release\memorychecker.exe 5 10000      # more samples, narrower range
+.\target\release\memorychecker.exe 5 10000      # 10000 iterations instead of 2000
 .\target\release\memorychecker.exe 5 --replug   # also prove the data survives without power
 ```
 
@@ -19,8 +19,8 @@ are removed, so the drive has no letter afterwards: create a new one in Disk Man
 
 ## How it works
 
-1. **Random samples.** The drive is cut into 2000 equal parts and one random 256 KiB block is
-   tested in each. If 3% of the blocks keep their data, about 3% of the capacity is real. The 95%
+1. **Random samples.** The drive is cut into as many equal parts as there are iterations (2000 by
+   default) and one random 256 KiB block is tested in each. If 3% of the blocks keep their data, about 3% of the capacity is real. The 95%
    confidence range is a Wilson score interval.
 2. **Alias net.** Some fakes send every address past the real end back to the start. A random
    sample almost never hits the same spot twice, so sampling alone would call these genuine. An
@@ -37,7 +37,7 @@ All writes finish before the first read, and every run uses new random data.
 - A fake with a cache much larger than 256 MiB can look bigger than it is. `--replug` rules out
   memory that needs power: the tool waits for you to unplug the drive and plug it back in between
   writing and checking.
-- A genuine result means at least 99.8% of the capacity is real (95% confidence, 2000 samples). It
+- A genuine result means at least 99.8% of the capacity is real (95% confidence, 2000 iterations). It
   is not a health check: a few bad spots can be missed.
 - A drive that wraps at a size that is not a whole number of MiB, and is more than about half of
   what it claims, can be missed.

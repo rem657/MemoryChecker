@@ -8,8 +8,10 @@ use std::time::Instant;
 
 const USAGE: &str = "\
 Usage: memorychecker                     list drives
-       memorychecker <disk> [samples] [--replug]
-                                         test a drive (ERASES it; default 2000 samples)
+       memorychecker <disk> [iterations] [--replug]
+                                         test a drive (ERASES it)
+iterations: how many random blocks to test, 2000 if not given; more takes longer and narrows
+          the result
 --replug: before checking, wait for you to unplug the drive and plug it back in, which also
           proves that the data survives without power
 Exit code: 0 genuine, 1 fake or failing, 2 could not test";
@@ -19,7 +21,7 @@ fn gb(bytes: u64) -> String {
 }
 
 fn verdict(r: &probe::Report, size: u64) -> String {
-    let kept = format!("{} of {} random samples kept their data", r.good_samples, r.samples);
+    let kept = format!("{} of {} random blocks kept their data", r.good_samples, r.samples);
     let range = format!("{} to {} (95% confidence)", gb(r.low), gb(r.high));
     if let Some(real) = r.wrap {
         format!("FAKE. Real size: {} ({real} bytes), after which addresses start over.", gb(real))
@@ -51,7 +53,7 @@ fn progress(stage: &str) -> impl FnMut(usize, usize) {
 fn cli() -> io::Result<bool> {
     let (flags, args): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a == "--replug");
     let numbers: Option<Vec<u32>> = args.iter().map(|a| a.parse().ok()).collect();
-    let (number, samples) = match numbers.as_deref() {
+    let (number, iterations) = match numbers.as_deref() {
         Some([]) => {
             for d in disk::list() {
                 let note = if d.external { "" } else { "  (internal, cannot be tested)" };
@@ -60,8 +62,8 @@ fn cli() -> io::Result<bool> {
             println!("\n{USAGE}");
             return Ok(true);
         }
-        Some(&[number]) => (number, 2000),
-        Some(&[number, samples]) if samples > 0 => (number, samples),
+        Some(&[number]) => (number, probe::Params::default().samples),
+        Some(&[number, iterations]) if iterations > 0 => (number, iterations.into()),
         _ => return Err(io::Error::other(USAGE)),
     };
 
@@ -75,6 +77,9 @@ fn cli() -> io::Result<bool> {
     for line in disk::contents(number) {
         println!("  {line}");
     }
+    let params = probe::Params { samples: iterations, ..Default::default() };
+    let (bytes, share) = probe::cost(info.size, &params);
+    println!("{iterations} iterations: writes about {}, proves up to {:.2}% of the drive real", gb(bytes), share * 100.0);
     println!("This destroys the data on this drive. Type ERASE {number} to continue:");
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
@@ -87,7 +92,6 @@ fn cli() -> io::Result<bool> {
     }
     disk.clear_partitions()?;
 
-    let params = probe::Params { samples: samples.into(), ..Default::default() };
     let seed = RandomState::new().hash_one(0);
     let started = Instant::now();
     let plan = probe::write(&mut disk, &params, seed, progress("Writing"))?;

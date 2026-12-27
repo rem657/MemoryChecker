@@ -3,7 +3,7 @@
 //! Every 512-byte sector we write names its own address, so on re-reading we can tell "the write
 //! was dropped" from "another address landed here" (a fake that wraps around its real size).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 
 pub const SLOT: u64 = 1 << 20; // blocks start on 1 MiB boundaries
@@ -141,6 +141,14 @@ fn check_alive(disk: &impl Disk, size: u64, result: io::Result<()>) -> io::Resul
     }
 }
 
+/// Bytes a test writes, and the share of the drive proven real if every random block passes.
+pub fn cost(size: u64, params: &Params) -> (u64, f64) {
+    let slots = size / SLOT;
+    let samples = params.samples.min(slots);
+    let blocks = alias_net(slots).count() as u64 + samples + params.ballast;
+    (blocks * params.block as u64, wilson(samples, samples).0)
+}
+
 /// Writes the test blocks. Overwrites data all over `disk`.
 pub fn write(
     disk: &mut impl Disk,
@@ -218,13 +226,16 @@ pub fn check(
 /// Would a drive that simply wraps every `period` sectors have given these results? Rules out
 /// fakes where only the addresses past the real end share storage.
 fn explains(plan: &Plan, good: &HashMap<u64, bool>, period: u64, block: usize) -> bool {
-    let lbas = |slot: u64| (slot * SLOT / SECTOR..).take(block / SECTOR as usize);
-    let mut last = HashMap::new();
-    for lba in plan.writes.iter().flat_map(|&slot| lbas(slot)) {
-        last.insert(lba % period, lba);
-    }
-    let agree = good.iter().filter(|&(&slot, &ok)| ok == lbas(slot).all(|lba| last[&(lba % period)] == lba));
-    agree.count() * 100 >= good.len() * 99 // tolerate a few plain bad blocks
+    let len = block as u64 / SECTOR;
+    let start = |slot: u64| slot * SLOT / SECTOR % period;
+    // The last write at each physical position. One entry per block: per sector would take gigabytes.
+    let last: BTreeMap<u64, usize> = plan.writes.iter().enumerate().map(|(i, &slot)| (start(slot), i)).collect();
+    let agree = plan.writes[..plan.scored].iter().enumerate().filter(|&(i, slot)| {
+        let at = start(*slot);
+        let kept = last.range(at.saturating_sub(len - 1)..at + len).all(|(_, &latest)| latest <= i);
+        good[slot] == kept
+    });
+    agree.count() * 100 >= plan.scored * 99 // tolerate a few plain bad blocks
 }
 
 #[cfg(test)]
@@ -353,6 +364,12 @@ mod tests {
             assert!(!r.genuine, "{real} {r:?}");
             assert_eq!(r.wrap, Some(real), "{r:?}");
         }
+    }
+
+    #[test]
+    fn wrap_that_only_partly_overlaps_blocks_is_exact() {
+        let real = 500_000 * SLOT + 4 * SECTOR;
+        assert_eq!(test(real, Fake::Wrap, 1).unwrap().wrap, Some(real));
     }
 
     #[test]
